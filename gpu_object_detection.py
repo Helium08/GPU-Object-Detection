@@ -28,43 +28,28 @@ from ultralytics import YOLO
 from collections import defaultdict
 
 
-# ─────────────────────────────────────────────
-# 1. CONFIGURATION
-# ─────────────────────────────────────────────
+# 1. Configuration
 class Config:
-    # ── Model ──────────────────────────────────────────────────
-    # yolov8n  = nano   (fastest, least accurate)
-    # yolov8n-oiv7.pt = nano (601 classes)
-    # yolov8s-oiv7.pt = small (601 classes)
-    # yolov8m-oiv7.pt = medium (601 classes) ← best for catching hands and small objects
     MODEL_SIZE       = "yolov8m-oiv7.pt"
 
-    # ── Detection ─────────────────────────────────────────────
     CONF_THRESHOLD   = 0.20           # drastically lowered for OIv7 (600 classes spread probability)
     IOU_THRESHOLD    = 0.45           # NMS overlap threshold
     MAX_DETECTIONS   = 50             # cap detections per frame
 
-    # ── Tracking ──────────────────────────────────────────────
     ENABLE_TRACKING  = True           # ByteTrack — smooth persistent IDs
     TRACK_PERSIST    = True           # keep tracks across frames
 
-    # ── Voice ─────────────────────────────────────────────────
     VOICE_COOLDOWN   = 4.0            # seconds before re-announcing same object
 
-    # ── Camera ────────────────────────────────────────────────
     WEBCAM_INDEX     = 0
     FRAME_WIDTH      = 1280
     FRAME_HEIGHT     = 720
     MIRROR_CAMERA    = True           # Flip horizontally (like a mirror)
 
-    # ── GPU ───────────────────────────────────────────────────
     FORCE_CPU        = False
     USE_HALF         = True           # FP16 on GPU — same speed, bigger model fits
 
 
-# ─────────────────────────────────────────────
-# 2. COLOUR PALETTE  (one unique colour per class)
-# ─────────────────────────────────────────────
 def _make_palette(n: int = 80) -> list[tuple[int, int, int]]:
     """Generate N visually distinct BGR colours using HSL spacing."""
     palette = []
@@ -77,43 +62,35 @@ def _make_palette(n: int = 80) -> list[tuple[int, int, int]]:
 CLASS_PALETTE = _make_palette(601)
 
 
-# ─────────────────────────────────────────────
-# 3. DEVICE SELECTION
-# ─────────────────────────────────────────────
+# 3. Device Selection
 def select_device(force_cpu: bool = False) -> torch.device:
     if not force_cpu and torch.cuda.is_available():
         device = torch.device("cuda")
         gpu_name = torch.cuda.get_device_name(0)
         vram_gb  = torch.cuda.get_device_properties(0).total_memory / 1e9
-        print(f"\n✅  GPU detected  : {gpu_name}  ({vram_gb:.1f} GB VRAM)")
+        print(f"\n  GPU detected  : {gpu_name}  ({vram_gb:.1f} GB VRAM)")
         print(   "    FP16 half-precision ON — running YOLOv8m at full GPU speed.\n")
     else:
         device = torch.device("cpu")
         reason = "forced by user" if force_cpu else "CUDA not found"
-        print(f"\n⚠️  Using CPU ({reason}) — switching to yolov8n-oiv7 for speed.\n")
+        print(f"\n️  Using CPU ({reason}) — switching to yolov8n-oiv7 for speed.\n")
         Config.MODEL_SIZE = "yolov8n-oiv7.pt"   # smaller model for CPU
         Config.USE_HALF   = False
     return device
 
 
-# ─────────────────────────────────────────────
-# 4. MODEL LOADER  (with FP16 + tracking)
-# ─────────────────────────────────────────────
+# 4. Model Loader  (With Fp16 + Tracking)
 def load_model(device: torch.device) -> YOLO:
-    print(f"📦  Loading {Config.MODEL_SIZE} …")
+    print(f"  Loading {Config.MODEL_SIZE} …")
     model = YOLO(Config.MODEL_SIZE)
     model.to(device)
-    # NOTE: FP16 is passed via half=True in predict/track calls.
-    # Do NOT call model.model.half() manually — it causes dtype mismatches.
     if Config.USE_HALF and device.type == "cuda":
-        print("⚡  FP16 half-precision will be used during inference.\n")
-    print(f"✅  Model ready on: {device}\n")
+        print("  FP16 half-precision will be used during inference.\n")
+    print(f"  Model ready on: {device}\n")
     return model
 
 
-# ─────────────────────────────────────────────
-# 5. TEXT-TO-SPEECH  (queue-based, single worker thread)
-# ─────────────────────────────────────────────
+# 5. Text-To-Speech  (Queue-Based, Single Worker Thread)
 import queue as _queue
 
 class VoiceAnnouncer:
@@ -150,9 +127,7 @@ class VoiceAnnouncer:
             engine.runAndWait()
 
 
-# ─────────────────────────────────────────────
-# 6. ANNOTATOR  (colour-coded, tracked IDs)
-# ─────────────────────────────────────────────
+# 6. Annotator  (Colour-Coded, Tracked Ids)
 def annotate_frame(frame, results, device: torch.device,
                    fps: float, inference_ms: float,
                    voice: VoiceAnnouncer, use_tracking: bool):
@@ -171,7 +146,6 @@ def annotate_frame(frame, results, device: torch.device,
         _draw_hud(frame, fps, inference_ms, device, 0)
         return frame
 
-    # ── overlay layer for semi-transparent fills ──
     overlay = frame.copy()
 
     for box in boxes_data:
@@ -184,21 +158,17 @@ def annotate_frame(frame, results, device: torch.device,
         label  = results[0].names[cls_id]
         color  = CLASS_PALETTE[cls_id % len(CLASS_PALETTE)]
 
-        # Track ID (if available)
         track_id = None
         if use_tracking and box.id is not None:
             track_id = int(box.id[0].cpu())
 
         detected_labels.append(label)
 
-        # ── box thickness scales with box size ──
         box_area = (x2 - x1) * (y2 - y1)
         thickness = max(2, min(4, int(box_area / (w * h / 10))))
 
-        # ── bounding box ──
         cv2.rectangle(frame, (x1, y1), (x2, y2), color, thickness)
 
-        # ── corner accents (makes box look premium) ──
         corner_len = max(12, (x2 - x1) // 8)
         corners = [
             ((x1, y1), (x1 + corner_len, y1), (x1, y1 + corner_len)),
@@ -210,7 +180,6 @@ def annotate_frame(frame, results, device: torch.device,
             cv2.line(frame, c, h1, color, thickness + 1)
             cv2.line(frame, c, v1, color, thickness + 1)
 
-        # ── label chip ──
         id_str  = f" #{track_id}" if track_id is not None else ""
         tag     = f" {label}{id_str}  {conf:.0%} "
         font    = cv2.FONT_HERSHEY_SIMPLEX
@@ -223,17 +192,13 @@ def annotate_frame(frame, results, device: torch.device,
         chip_y1 = chip_y - th - baseline - 4
         chip_y2 = chip_y + 2
 
-        # Semi-transparent chip background on overlay
         cv2.rectangle(overlay, (chip_x1, chip_y1), (chip_x2, chip_y2), color, -1)
-        # Text on the main frame
         cv2.putText(frame, tag, (x1, chip_y - baseline),
                     font, scale, (255, 255, 255), thick, cv2.LINE_AA)
 
-    # Blend overlay (transparency ~60% for chip backgrounds)
     alpha = 0.55
     cv2.addWeighted(overlay, alpha, frame, 1 - alpha, 0, frame)
 
-    # Re-draw text on top (so it isn't faded)
     for box in boxes_data:
         conf   = float(box.conf[0])
         if conf < Config.CONF_THRESHOLD:
@@ -252,11 +217,9 @@ def annotate_frame(frame, results, device: torch.device,
         cv2.putText(frame, tag, (x1, chip_y - baseline),
                     font, 0.65, (255, 255, 255), 2, cv2.LINE_AA)
 
-    # ── voice announcements ──
     for lbl in set(detected_labels):
         voice.announce(lbl)
 
-    # ── HUD ──
     _draw_hud(frame, fps, inference_ms, device, len(detected_labels))
     return frame
 
@@ -282,35 +245,28 @@ def _draw_hud(frame, fps: float, inference_ms: float,
     pad    = 10
     line_h = 26
 
-    # Measure panel width
     max_w = max(cv2.getTextSize(t, font, scale, thick)[0][0] for t, _ in lines)
     panel_w = max_w + pad * 2
     panel_h = len(lines) * line_h + pad * 2
 
-    # Semi-transparent dark background
     overlay = frame.copy()
     cv2.rectangle(overlay, (8, 8), (8 + panel_w, 8 + panel_h), (20, 20, 20), -1)
     cv2.addWeighted(overlay, 0.65, frame, 0.35, 0, frame)
 
-    # Panel border
     cv2.rectangle(frame, (8, 8), (8 + panel_w, 8 + panel_h), (80, 80, 80), 1)
 
-    # Text lines
     for i, (text, color) in enumerate(lines):
         y = 8 + pad + (i + 1) * line_h - 6
         cv2.putText(frame, text, (8 + pad, y),
                     font, scale, color, thick, cv2.LINE_AA)
 
-    # Tracking indicator
     track_label = "TRACKING: ON" if Config.ENABLE_TRACKING else "TRACKING: OFF"
     track_color = (0, 255, 120) if Config.ENABLE_TRACKING else (0, 80, 200)
     cv2.putText(frame, track_label, (8 + pad, 8 + panel_h + 22),
                 font, 0.55, track_color, 1, cv2.LINE_AA)
 
 
-# ─────────────────────────────────────────────
-# 7. MAIN LOOP
-# ─────────────────────────────────────────────
+# 7. Main Loop
 def run_detection(force_cpu: bool = False):
     """
     Opens webcam, runs YOLOv8m inference (+ ByteTrack) on every frame.
@@ -326,9 +282,8 @@ def run_detection(force_cpu: bool = False):
     model  = load_model(device)
     voice  = VoiceAnnouncer()
 
-    # ── robust camera open: try MSMF first, fall back to DirectShow ──
     def open_camera(index: int) -> cv2.VideoCapture:
-        print(f"📷  Opening camera {index} …")
+        print(f"  Opening camera {index} …")
         for backend, name in [(cv2.CAP_MSMF, "MSMF"), (cv2.CAP_DSHOW, "DirectShow")]:
             c = cv2.VideoCapture(index, backend)
             if not c.isOpened():
@@ -340,17 +295,17 @@ def run_detection(force_cpu: bool = False):
             time.sleep(1.5)                        # warm-up: let driver initialise
             ok, _ = c.read()
             if ok:
-                print(f"✅  Camera opened via {name}.\n")
+                print(f"  Camera opened via {name}.\n")
                 return c
-            print(f"⚠️  {name} opened but no frame — trying next backend …")
+            print(f"️  {name} opened but no frame — trying next backend …")
             c.release()
             time.sleep(1.0)
-        raise RuntimeError("❌  Cannot grab a frame from any camera backend. "
+        raise RuntimeError("  Cannot grab a frame from any camera backend. "
                            "Check that no other app is using the webcam.")
 
     cap = open_camera(Config.WEBCAM_INDEX)
 
-    print("🎥  Webcam started — Enhanced YOLOv8m mode.")
+    print("  Webcam started — Enhanced YOLOv8m mode.")
     print("    Keys: 'q' quit | 'g' GPU | 'c' CPU | 't' toggle tracking | 'm' cycle model\n")
 
     fps         = 0.0
@@ -361,15 +316,13 @@ def run_detection(force_cpu: bool = False):
     while True:
         ret, frame = cap.read()
         if not ret:
-            print("⚠️  Frame grab failed — retrying …")
+            print("️  Frame grab failed — retrying …")
             time.sleep(0.05)
             continue
 
-        # ── mirror camera ──
         if getattr(Config, "MIRROR_CAMERA", False):
             frame = cv2.flip(frame, 1)
 
-        # ── inference ──
         t0 = time.perf_counter()
         if Config.ENABLE_TRACKING:
             results = model.track(
@@ -396,7 +349,6 @@ def run_detection(force_cpu: bool = False):
         t1 = time.perf_counter()
         inference_ms = (t1 - t0) * 1000
 
-        # ── FPS ──
         frame_count += 1
         if frame_count % 10 == 0:
             fps = 10.0 / (time.time() - t_fps_start)
@@ -404,45 +356,41 @@ def run_detection(force_cpu: bool = False):
             print(f"  FPS: {fps:5.1f}  |  Inference: {inference_ms:6.1f} ms  "
                   f"|  Device: {device.type.upper()}  |  Model: {Config.MODEL_SIZE}")
 
-        # ── draw ──
         annotated = annotate_frame(frame, results, device,
                                    fps, inference_ms, voice,
                                    Config.ENABLE_TRACKING)
         cv2.imshow("GPU Object Detection — Enhanced v2 (RTX 3050)", annotated)
 
-        # ── key controls ──
         key = cv2.waitKey(1) & 0xFF
         if key == ord('q'):
-            print("\n👋  Quit.")
+            print("\n  Quit.")
             break
         elif key == ord('g') and torch.cuda.is_available():
             device = torch.device("cuda")
             model.to(device)
             Config.USE_HALF = True
-            print("⚡  Switched to GPU + FP16")
+            print("  Switched to GPU + FP16")
         elif key == ord('c'):
             device = torch.device("cpu")
             model.to(device)
             Config.USE_HALF = False
-            print("🖥  Switched to CPU")
+            print("  Switched to CPU")
         elif key == ord('t'):
             Config.ENABLE_TRACKING = not Config.ENABLE_TRACKING
             state = "ON" if Config.ENABLE_TRACKING else "OFF"
-            print(f"🎯  Tracking {state}")
+            print(f"  Tracking {state}")
         elif key == ord('m'):
             cur_idx = MODEL_CYCLE.index(Config.MODEL_SIZE) if Config.MODEL_SIZE in MODEL_CYCLE else 2
             Config.MODEL_SIZE = MODEL_CYCLE[(cur_idx + 1) % len(MODEL_CYCLE)]
-            print(f"📦  Switching to {Config.MODEL_SIZE} …")
+            print(f"  Switching to {Config.MODEL_SIZE} …")
             model = load_model(device)
-            print(f"✅  Model switched to {Config.MODEL_SIZE}")
+            print(f"  Model switched to {Config.MODEL_SIZE}")
 
     cap.release()
     cv2.destroyAllWindows()
 
 
-# ─────────────────────────────────────────────
-# 8. ENTRY POINT
-# ─────────────────────────────────────────────
+# 8. Entry Point
 if __name__ == "__main__":
     import argparse
 
